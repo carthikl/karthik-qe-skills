@@ -6,7 +6,16 @@
 
 ### Purpose
 
-This skill builds a production-quality, four-layer API testing reference architecture on a Java/Maven multi-module project. Use it when replacing Postman/Newman in a CI pipeline, demonstrating enterprise QE platform thinking, or establishing a governed, code-reviewed testing foundation for a Java microservices org. The output is a fully working Maven project with REST Assured (functional validation), Karate DSL (BDD governance), Pact (consumer-driven contract testing), and k6 (two-stage performance engineering), wired together in a GitHub Actions pipeline with a 7-job dependency chain with two-stage performance gates. Every layer is independently buildable and independently runnable against any REST API.
+This skill builds a production-quality, five-layer API testing reference architecture on a Java/Maven multi-module project. Use it when replacing Postman/Newman in a CI pipeline, demonstrating enterprise QE platform thinking, or establishing a governed, code-reviewed testing foundation for a Java microservices org. The output is a fully working Maven project with REST Assured (functional validation), Karate DSL (BDD governance), Pact (consumer-driven contract testing), k6 (two-stage performance engineering), and Karate E2E (cross-service journey testing), wired together in a GitHub Actions pipeline with a multi-job dependency chain with two-stage performance gates. Every layer is independently buildable and independently runnable against any REST API.
+
+**Layer 5: Karate E2E — Cross-Service Journey Testing**
+- File: `karate/src/test/resources/features/e2e/prescription-checkout-journey.feature`
+- Runner: `EndToEndRunner.java` (JUnit 5, parallel=1, gated by `-Drun.e2e=true`)
+- Journey: patient lookup → prescription lookup → cart add → checkout submit
+- Tags: `@e2e @smoke` (happy path), `@e2e @negative` (four failure scenarios, one per step)
+- When it runs: merge to main + staging deploy smoke
+- NOT a PR gate — intentional design decision
+- Why: E2E tests the integrated system, not individual service behavior. PR gate = Pact. Staging gate = E2E.
 
 ---
 
@@ -420,7 +429,20 @@ was promoted. Running them again validates infrastructure, not code.
 
 ---
 
-### Prompt 6 — Architecture Documentation
+### Prompt 6 — Add E2E Journey Test
+
+```
+Add Karate E2E journey test traversing all three microservices: patient lookup →
+active prescriptions → cart add → checkout submit. Tag @e2e @smoke for happy path,
+@e2e @negative for four failure scenarios (one per step). Runner: EndToEndRunner.java,
+sequential, gated by -Drun.e2e=true. Update pr-quality-gate.yml: E2E runs on push
+to main only, not on PR. Update staging-smoke.yml: E2E @smoke runs after staging
+smoke passes.
+```
+
+---
+
+### Prompt 7 — Architecture Documentation
 
 ```
 Rewrite docs/architecture-decision.md and docs/pipeline-design.md.
@@ -614,7 +636,7 @@ k6/README.md — peer-level, no tutorials. Cover:
 
 ---
 
-### Prompt 7 — Validation and Cleanup
+### Prompt 9 — Validation and Cleanup
 
 ```
 Validate the complete PROJECT_NAME build and fix any failures.
@@ -698,7 +720,10 @@ Functional tests run on PR because they're fast and scoped to the changed servic
 **5. How to answer "did you write this?"**
 Yes. Walk through these specifics: the `FailureOnlyLoggingFilter` in `ApiConfig` is a static inner class that logs at ERROR only when `response.statusCode() >= 400` — silent in the passing case. The Pact V3 format is explicit because Pact 4.6.7 defaults to V4 which requires a different DSL. The two ordered Surefire executions in `pact/pom.xml` exist because alphabetical ordering puts `PatientProviderTest` before `PrescriptionConsumerTest` — provider verification would fail on a missing artifact. The `-DfailIfNoSpecifiedTests=false` flag in CI is required when filtering by class name across a multi-execution Surefire config. These are not decisions you make by reading documentation — they come from debugging a real build.
 
-**6. Two-stage performance model — why component gates on every PR prevent the performance regression problem that only shows up in load testing two weeks before release.**
+**6. Five layers now — added E2E journey testing above contract testing. Deliberate staging-only gate. PR gate = contract tests. System gate = E2E journey.**
+E2E tests the integrated system — all three microservices in sequence, chaining the output of each service call as the input to the next. It runs on staging deploy and on merge to main, not on every PR. Running E2E on every PR would couple PR velocity to staging environment health: a flaky deployment or transient network partition in staging would block unrelated code changes. Pact already catches the interface violations that would cause E2E to fail — at PR time. E2E then confirms the integrated deployment is sound. Each layer answers a different question at the boundary where that question is cheapest to answer.
+
+**7. Two-stage performance model — why component gates on every PR prevent the performance regression problem that only shows up in load testing two weeks before release.**
 Component gates run one script per endpoint, 60 seconds each, on every PR. A developer knows within 2 minutes whether their change degraded response time. Without this, performance testing happens as a late-stage activity — a load test run against staging two weeks before release, at which point the regression is buried in six sprints of code and root cause takes days to isolate. The system load test on staging validates the full e2e journey under realistic concurrency. The scheduled stress test is break point discovery — it informs capacity planning and auto-scaling thresholds, not a pass/fail gate. Three different purposes, three different triggers, none of them redundant.
 
 ---
